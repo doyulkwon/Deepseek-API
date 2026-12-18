@@ -38,6 +38,13 @@ CHAT_URL = "https://chat.deepseek.com/"
 SIGNIN_URL = "https://chat.deepseek.com/sign_in"
 
 LAUNCH_ARGS = ["--disable-blink-features=AutomationControlled"]
+# Playwright adds --enable-automation by default. hCaptcha then discards a
+# solved challenge. Drop that switch so a normal Edge or Chrome window can pass.
+_IGNORE_DEFAULT_ARGS = ["--enable-automation"]
+_WEBDRIVER_INIT = "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
+# Real Chrome or Edge. Bundled Chromium is Chrome-for-Testing, and DeepSeek's
+# hCaptcha challenge does not complete in that browser.
+_BROWSER_CHANNELS = ("chrome", "msedge")
 # Token is trusted for this long before we refresh it from the browser again.
 SESSION_MAX_AGE = 6 * 60 * 60  # 6 hours
 
@@ -153,6 +160,34 @@ def _safe_goto(page, url: str) -> None:
     page.wait_for_timeout(2000)
 
 
+def _launch_persistent(playwright, profile_dir: Path, *, headless: bool):
+    """Open the persistent profile in a normal browser when one is installed."""
+    launch = dict(
+        headless=headless,
+        args=LAUNCH_ARGS,
+        ignore_default_args=_IGNORE_DEFAULT_ARGS,
+    )
+    for channel in _BROWSER_CHANNELS:
+        try:
+            context = playwright.chromium.launch_persistent_context(
+                str(profile_dir),
+                channel=channel,
+                **launch,
+            )
+        except Exception:
+            continue
+        context.add_init_script(_WEBDRIVER_INIT)
+        print(f"[auth] browser: {channel}")
+        return context
+    print(
+        "[auth] Chrome and Edge were not found. Bundled Chromium cannot complete "
+        "DeepSeek's hCaptcha. Install Edge or Chrome, then run this again."
+    )
+    context = playwright.chromium.launch_persistent_context(str(profile_dir), **launch)
+    context.add_init_script(_WEBDRIVER_INIT)
+    return context
+
+
 def login(
     profile_dir: Path = DEFAULT_PROFILE_DIR,
     headless: bool = False,
@@ -169,14 +204,7 @@ def login(
     pass this so the window doesn't visibly bounce CHAT_URL -> SIGNIN_URL."""
     profile_dir.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
-        try:
-            context = p.chromium.launch_persistent_context(
-                str(profile_dir), headless=headless, channel="chrome", args=LAUNCH_ARGS,
-            )
-        except Exception:
-            context = p.chromium.launch_persistent_context(
-                str(profile_dir), headless=headless, args=LAUNCH_ARGS,
-            )
+        context = _launch_persistent(p, profile_dir, headless=headless)
         page = context.pages[0] if context.pages else context.new_page()
 
         # Normally we first land on CHAT_URL to reuse an already-signed-in
@@ -209,14 +237,7 @@ def _headless_refresh(profile_dir: Path) -> Optional[Session]:
     visible window."""
     profile_dir.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
-        try:
-            context = p.chromium.launch_persistent_context(
-                str(profile_dir), headless=True, channel="chrome", args=LAUNCH_ARGS,
-            )
-        except Exception:
-            context = p.chromium.launch_persistent_context(
-                str(profile_dir), headless=True, args=LAUNCH_ARGS,
-            )
+        context = _launch_persistent(p, profile_dir, headless=True)
         page = context.pages[0] if context.pages else context.new_page()
         try:
             _safe_goto(page, CHAT_URL)

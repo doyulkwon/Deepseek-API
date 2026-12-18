@@ -1,25 +1,22 @@
-# Playwright needs Chromium + system libs. The official Playwright Python image
-# ships them preinstalled.
-FROM mcr.microsoft.com/playwright/python:v1.60.0-noble
+FROM python:3.13-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-
-# Install Python deps first so the layer caches across code changes. Installing
-# Chromium again makes sure the browser matches the Playwright version pip chose.
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
-    && python -m playwright install chromium
+    && playwright install --with-deps chromium
 
-COPY . .
+COPY deepseek ./deepseek
+COPY server ./server
+COPY app.py .
 
-# Serve on all interfaces inside the container; map the port in compose. The
-# container has no display, so never try to pop a login window: answer with a
-# 503 telling the caller to sign in on the host instead.
-ENV HOST=0.0.0.0 \
+ENV PYTHONUNBUFFERED=1 \
+    HOST=0.0.0.0 \
     PORT=8000 \
-    SERVER_INTERACTIVE_LOGIN=0 \
-    PYTHONUNBUFFERED=1
+    SERVER_INTERACTIVE_LOGIN=0
 
 EXPOSE 8000
-
 CMD ["python", "app.py"]
