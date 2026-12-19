@@ -101,6 +101,21 @@ def _auth_failed(r: httpx.Response) -> bool:
         return False
 
 
+def _edge_rejected(r: httpx.Response) -> bool:
+    """Whether DeepSeek's edge rejected the request itself (HTTP 413, or a 400
+    like "Request Header Or Cookie Too Large" from an oversized Cookie header).
+    Recapturing the session drops the stale cookies, so a refresh may fix it."""
+    if r.status_code == 413:
+        return True
+    if r.status_code != 400:
+        return False
+    try:
+        text = r.text.lower()
+    except Exception:
+        return False
+    return "too large" in text or "header" in text
+
+
 class DeepSeekClient:
     def __init__(
         self,
@@ -156,11 +171,13 @@ class DeepSeekClient:
 
     def _post(self, path: str, body: dict) -> dict:
         """POST to an API endpoint and unwrap its `biz_data`. If the token was
-        rejected, refresh the session once and retry, so a long-running server
-        survives token expiry without a restart."""
+        rejected or the edge rejected the request (oversized cookies), refresh
+        the session once and retry, so a long-running server survives token
+        expiry or header bloat without a restart."""
         token = self.session.token
         r = self._http.post(path, json=body)
-        if _auth_failed(r):
+        if _auth_failed(r) or _edge_rejected(r):
+            print(f"[client] {path} rejected (HTTP {r.status_code}); refreshing session")
             self.refresh_session(stale_token=token)
             r = self._http.post(path, json=body)
         r.raise_for_status()

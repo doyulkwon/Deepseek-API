@@ -21,10 +21,11 @@ RATE_LIMIT_PER_MINUTE); /healthz is exempt.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -49,11 +50,23 @@ from .ratelimit import RateLimiter, install_rate_limit
 from .schemas import ChatCompletionRequest
 
 app = FastAPI(title="DeepSeek OpenAI-compatible API", version="0.1.0")
+log = logging.getLogger("deepseek.api")
 install_rate_limit(
     app,
     RateLimiter(limit=RATE_LIMIT_PER_MINUTE, window=60.0),
     trust_forwarded=TRUST_PROXY_HEADERS,
 )
+
+
+@app.middleware("http")
+async def log_unhandled_exceptions(request: Request, call_next):
+    """Log anything that escapes the endpoint handlers and answer with a JSON
+    error body, so bridge failures are diagnosable instead of a bare 500."""
+    try:
+        return await call_next(request)
+    except Exception:
+        log.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return _error("Internal server error; see the bridge log for details")
 
 # One shared client (and its signed-in session) built lazily on first use.
 _client: DeepSeekClient | None = None
@@ -128,6 +141,7 @@ async def chat_completions(req: ChatCompletionRequest):
     except LoginRequired as e:
         return _error(str(e), status=503, err_type="login_required")
     except Exception as e:  # session/login failure
+        log.exception("Failed to initialise DeepSeek session")
         return _error(f"Failed to initialise DeepSeek session: {e}")
 
     if req.stream:
@@ -141,6 +155,7 @@ async def chat_completions(req: ChatCompletionRequest):
         except LoginRequired as e:
             return _error(str(e), status=503, err_type="login_required")
         except Exception as e:
+            log.exception("Failed to open DeepSeek stream")
             return _error(f"DeepSeek request failed: {e}")
 
         def gen():
@@ -162,6 +177,7 @@ async def chat_completions(req: ChatCompletionRequest):
     except LoginRequired as e:
         return _error(str(e), status=503, err_type="login_required")
     except Exception as e:
+        log.exception("DeepSeek request failed")
         return _error(f"DeepSeek request failed: {e}")
 
     return completion_response(req.model, reply.text, prompt, reply.conversation_id,

@@ -132,7 +132,16 @@ def _capture_from_context(context, page) -> Optional[Session]:
     token = _safe_evaluate(page, _READ_TOKEN_JS)
     if not token:
         return None
-    cookies = {c["name"]: c["value"] for c in context.cookies()}
+    # Only keep cookies scoped to chat.deepseek.com. The persistent profile
+    # accumulates cookies for every site the browser visits (Google, Microsoft,
+    # Cloudflare, ...); sending them all blows past the server's request-header
+    # size limit and DeepSeek's edge rejects the request with a 400
+    # "Request Header Or Cookie Too Large".
+    cookies = {
+        c["name"]: c["value"]
+        for c in context.cookies()
+        if "deepseek.com" in (c.get("domain") or "")
+    }
     ua = _safe_evaluate(page, "() => navigator.userAgent") or ""
     return Session(token=token, cookies=cookies, user_agent=ua, captured_at=time.time())
 
