@@ -43,8 +43,13 @@ LAUNCH_ARGS = ["--disable-blink-features=AutomationControlled"]
 _IGNORE_DEFAULT_ARGS = ["--enable-automation"]
 _WEBDRIVER_INIT = "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
 # Real Chrome or Edge. Bundled Chromium is Chrome-for-Testing, and DeepSeek's
-# hCaptcha challenge does not complete in that browser.
-_BROWSER_CHANNELS = ("chrome", "msedge")
+# hCaptcha challenge does not complete in that browser. Override the order with
+# DEEPSEEK_BROWSER_CHANNELS (comma-separated: chrome, msedge, chromium).
+_BROWSER_CHANNELS = tuple(
+    c.strip()
+    for c in os.getenv("DEEPSEEK_BROWSER_CHANNELS", "chrome,msedge").split(",")
+    if c.strip()
+)
 # Token is trusted for this long before we refresh it from the browser again.
 SESSION_MAX_AGE = 6 * 60 * 60  # 6 hours
 
@@ -180,8 +185,9 @@ def _launch_persistent(playwright, profile_dir: Path, *, headless: bool):
         print(f"[auth] browser: {channel}")
         return context
     print(
-        "[auth] Chrome and Edge were not found. Bundled Chromium cannot complete "
-        "DeepSeek's hCaptcha. Install Edge or Chrome, then run this again."
+        "[auth] No usable browser channel found (tried: "
+        + ", ".join(_BROWSER_CHANNELS)
+        + "). Set DEEPSEEK_BROWSER_CHANNELS to override."
     )
     context = playwright.chromium.launch_persistent_context(str(profile_dir), **launch)
     context.add_init_script(_WEBDRIVER_INIT)
